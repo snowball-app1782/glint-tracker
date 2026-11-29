@@ -1,0 +1,7 @@
+{
+  "name": "glint",
+  "owner": { "name": "Glint" },
+  "plugins": [
+    { "name": "glint-tracker", "source": "./plugin", "description": "Plan progress of your Claude Code projects, on your iPhone." }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "name": "glint-tracker",
+  "version": "0.3.0",
+  "description": "Shows each Claude Code project's progress toward its goal, current phase and next step on your iPhone in Glint."
+}
