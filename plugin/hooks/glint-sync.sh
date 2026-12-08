@@ -8,6 +8,7 @@ container="${GLINT_CONTAINER:-$HOME/Library/Mobile Documents/iCloud~app~glint~to
 out="$container/Projects"
 mkdir -p "$out" || exit 0
 id=$(printf %s "$root" | shasum | cut -c1-12)
+cdir="${GLINT_CACHE:-$HOME/Library/Caches/glint-tracker}" # 로컬 캐시: iCloud 폴더는 읽을 수 없다
 
 # 공통 awk 함수: JSON 문자열 이스케이프, 마크다운 장식 제거
 lib='
@@ -63,18 +64,28 @@ if [ -n "$head" ]; then
   plan=/dev/null
   [ -n "$link" ] && [ -f "$(dirname "$roadmap")/$link" ] && plan="$(dirname "$roadmap")/$link"
 else
-  head='"about":null,"phases":null,'
   # 체크박스가 있는 계획서 중 가장 최근에 수정된 1개
   plan=$(cd "$root" && { [ -f PLAN.md ] && echo PLAN.md; find .planning docs -name '*.md' 2>/dev/null | grep -E '^\.planning/|^docs/(.*/)?plans/[^/]+\.md$'; } |
     while IFS= read -r f; do
       grep -qE '^[[:space:]]*[-*] \[[ xX]\] ' "$f" && printf '%s %s\n' "$(stat -f %m "$f")" "$f"
     done | sort -rn | head -1 | cut -d' ' -f2-)
   if [ -n "$plan" ]; then plan="$root/$plan"; else plan=/dev/null; fi
+  # 일이 이미 계획서를 지나갔으면 진행률 근거에서 뺀다(거짓 %·거짓 '다 끝남' 방지): 다 체크된 뒤 커밋이 더 있거나, 덜 체크된 채 커밋이 많이 쌓였다
+  # shortcut: '많이' = 15커밋 고정값, 오판 사례가 나오면 계획서 수정 시각과 커밋 시각 비교로
+  if [ "$plan" != /dev/null ]; then
+    pc=$(git -C "$root" log -1 --format=%H -- "$plan")
+    behind=0; [ -n "$pc" ] && behind=$(git -C "$root" rev-list --count "$pc..HEAD")
+    if grep -qE '^[[:space:]]*[-*] \[ \] ' "$plan"; then [ "$behind" -ge 15 ] && plan=/dev/null
+    else [ "$behind" -gt 0 ] && plan=/dev/null; fi
+  fi
+  # 로드맵이 없으면 목표 = 계획서의 "**Goal:**" 줄 (superpowers 계획서 양식). 없으면 null
+  goal=$(awk "$lib"'fenceline($0) { next } /^\*\*Goal:\*\*/ { sub(/^\*\*Goal:\*\*/, ""); s = clean($0); if (s != "") print q(s); exit }' "$plan")
+  head="\"about\":${goal:-null},\"phases\":null,"
 fi
 
 # 시작일 = 첫 커밋 시각 (뿌리 커밋이 여럿이면 가장 이른 것). 커밋이 없으면 null
 # 시작일은 바뀌지 않고 전체 히스토리 순회는 큰 저장소에서 느려 로컬 캐시한다 (얕은 클론은 경계 커밋이 나옴: 허용). iCloud 폴더는 읽을 수 없어 쓰지 않는다
-cache="${GLINT_CACHE:-$HOME/Library/Caches/glint-tracker}/$id.started"
+cache="$cdir/$id.started"
 started=$(cat "$cache" 2>/dev/null)
 case $started in \"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z\") ;; *) started= ;; esac # 깨진 캐시는 JSON을 깨므로 미스 처리
 if [ -z "$started" ]; then
@@ -85,8 +96,52 @@ if [ -z "$started" ]; then
   else started=null; fi
 fi
 
+# 계획서를 안 고쳐도 카드가 실제 작업을 따라가게 하는 자동 단서: Claude의 마지막 답변의 결론 줄(첫 줄은 대개 서두다) + 질문으로 끝났으면 그 질문
+# 1줄 = 결론(마지막 질문 앞의 마지막 줄), 2줄 = 질문. 질문은 다음 답변이 덮어쓰므로 남아 있으면 아직 답하지 않은 것이다
+# stdin = Stop hook 입력 JSON. 수동 실행(터미널)이나 답변이 비면 지난 값을 유지한다. 자르기는 cut -c(글자 단위): awk는 바이트라 한글이 깨진다
+mkdir -p "$cdir"
+if [ ! -t 0 ]; then
+  msg=$(plutil -extract last_assistant_message raw -o - -)
+  reply=$(printf '%s\n' "$msg" | awk "$lib"'
+  fenceline($0) { next }
+  index($0, "★") { box = 1; next } # 설명 상자(★ 제목 줄 ~ 테두리 줄)는 본문이 아니다
+  box && index($0, "─") { box = 0; next }
+  box { next }
+  /^[[:space:]]*(#|\||(-{3,}|\*{3,}|_{3,})[[:space:]]*$)/ { next } # 제목·표·구분선
+  index($0, "─") { next } # 그 밖의 상자 그리기 줄
+  {
+    s = $0; sub(/^[[:space:]]*>[[:space:]]*/, "", s); sub(/^[[:space:]]*([-*+]|[0-9]+\.)[[:space:]]+/, "", s)
+    gsub(/`/, "", s); gsub(/\]\([^)]*\)/, "", s); gsub(/\[/, "", s); s = clean(s)
+    if (s != "") { prev = last; last = s }
+  }
+  END {
+    if (last == "") exit
+    if (last ~ /[?？]$/) { print prev; print last } else { print last; print "" }
+  }' | LC_ALL=en_US.UTF-8 cut -c1-160)
+  if [ -n "$reply" ]; then printf '%s\n' "$reply" > "$cdir/$id.reply"
+  # 새 답변이 왔지만 글 줄이 없으면(코드·표뿐) 지난 질문은 이미 지나갔다: 결론만 남기고 질문을 지운다
+  elif [ -n "$msg" ] && [ -f "$cdir/$id.reply" ]; then printf '%s\n\n' "$(sed -n 1p "$cdir/$id.reply")" > "$cdir/$id.reply"; fi
+fi
+
+# 최근 커밋 3개: "시각<TAB>제목" 줄들
+commits=$(git -C "$root" log -3 --format='%ct %s' | while read -r t s; do
+  printf '%s\t%s\n' "$(date -u -r "$t" +%Y-%m-%dT%H:%M:%SZ)" "$s"
+done | LC_ALL=en_US.UTF-8 cut -c1-140)
+
+# 커밋 안 한 변경: 개수와 가장 최근에 고친 파일 이름. 계획서가 없어도 "이걸 마무리하면 된다"는 다음 할 일이 된다
+# -uall: 새 폴더도 파일 단위로 (폴더 이름은 단서가 안 된다). 지워진 파일은 수정 시각이 없어 대표에서 빠진다
+changes=$(git -C "$root" -c core.quotePath=false status --porcelain -uall)
+dirtyn=$(printf '%s' "$changes" | grep -c .)
+f=$(printf '%s\n' "$changes" | cut -c4- | sed 's/.* -> //; s/^"//; s/"$//' | while IFS= read -r p; do
+  [ -f "$root/$p" ] && printf '%s %s\n' "$(stat -f %m "$root/$p")" "$p"
+done | sort -rn | head -1 | cut -d' ' -f2-)
+[ -n "$f" ] || f=$(printf '%s\n' "$changes" | sed -n 1p | cut -c4-) # 지운 파일뿐이면 첫 줄
+dirtyf=$(printf '%s' "${f##*/}" | LC_ALL=en_US.UTF-8 cut -c1-80)
+
 tmp="$out/.$id.tmp"
+ASK="$(sed -n 1p "$cdir/$id.ask")" ASKED="$(sed -n 2p "$cdir/$id.ask")" DIRTYN="$dirtyn" DIRTYF="$dirtyf" REPLY="$(sed -n 1p "$cdir/$id.reply")" WAITING="$(sed -n 2p "$cdir/$id.reply")" COMMITS="$commits" \
 ID="$id" NAME="$(basename "$root")" NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)" HEAD="$head" STARTED="$started" awk "$lib"'
+function qn(s) { return s == "" ? "null" : q(s) }
 fenceline($0) { next } # 코드 블록 안의 예시 체크박스·제목은 세지 않는다
 /^##?#?#? / { h = $0; sub(/^#+ /, "", h); cur = clean(h); ti = 0; if (!found) heading = cur }
 /^[[:space:]]*[-*] \[[ xX]\] / {
@@ -109,6 +164,17 @@ END {
   printf "\"section\":%s,", (found && sec != "") ? q(sec) : "null"
   printf "\"next\":%s,", found ? q(nxt) : "null"
   printf "\"startedAt\":%s,", ENVIRON["STARTED"]
-  printf "\"updatedAt\":%s}\n", q(ENVIRON["NOW"])
+  printf "\"updatedAt\":%s,", q(ENVIRON["NOW"])
+  printf "\"lastAsk\":%s,\"askedAt\":%s,", qn(ENVIRON["ASK"]), (ENVIRON["ASKED"] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:]+Z$/ ? q(ENVIRON["ASKED"]) : "null")
+  printf "\"lastReply\":%s,\"waiting\":%s,", qn(ENVIRON["REPLY"]), qn(ENVIRON["WAITING"])
+  if (ENVIRON["DIRTYN"] + 0 > 0 && ENVIRON["DIRTYF"] != "") printf "\"dirty\":{\"count\":%d,\"file\":%s},", ENVIRON["DIRTYN"], q(ENVIRON["DIRTYF"])
+  else printf "\"dirty\":null,"
+  n = split(ENVIRON["COMMITS"], cl, "\n")
+  if (!n) printf "\"commits\":null}\n"
+  else {
+    printf "\"commits\":["
+    for (i = 1; i <= n; i++) { t = index(cl[i], "\t"); printf "%s{\"at\":%s,\"subject\":%s}", (i > 1 ? "," : ""), q(substr(cl[i], 1, t - 1)), q(substr(cl[i], t + 1)) }
+    printf "]}\n"
+  }
 }' "$plan" > "$tmp" && mv -f "$tmp" "$out/$id.json" # 한 번에 교체: 반쯤 쓴 파일이 동기화되지 않게
 exit 0

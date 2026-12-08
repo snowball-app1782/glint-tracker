@@ -4,8 +4,8 @@ See where every Claude Code project stands, on your iPhone.
 
 After each Claude Code reply, this plugin writes a tiny status file for the current git repository to the Glint app's iCloud folder. The Glint **Projects** tab then shows, per project:
 
-- a progress ring from your plan's checkboxes (`- [x]` / `- [ ]`)
-- the next unchecked step (and the heading it sits under)
+- where you left off, with nothing to maintain: the first line of Claude's last reply (or, if that reply ended with a question, the question it is waiting on you to answer), the last thing you asked Claude to do, and your three most recent commits
+- a progress ring from your plan's checkboxes (`- [x]` / `- [ ]`), and the next unchecked step
 - when you last worked on it
 
 ## Install
@@ -36,10 +36,12 @@ One paragraph saying what this project is.
 - Keep it current: link a plan when you start a phase, check the phase when it is done.
 - No roadmap yet? At the start of a session in such a repository, Claude offers to draft one from your README and plans.
 
-**Without a roadmap,** progress comes from the most recently modified Markdown file with checkboxes among `PLAN.md`, `.planning/**/*.md` and `docs/**/plans/*.md`.
+**Without a roadmap,** progress comes from the most recently modified Markdown file with checkboxes among `PLAN.md`, `.planning/**/*.md` and `docs/**/plans/*.md`, and its `**Goal:**` line (if any) is shown as the project goal.
+
+At the start of every session the plugin reminds Claude to tick a plan's checkboxes as it finishes each step, so progress moves even when the work is tracked with todos or done by subagents.
 
 Checkboxes inside code blocks are ignored. Projects without any plan show only the last-worked time.
 
 ## Privacy
 
-The file contains the repository folder name, the date of its first commit, the roadmap's intro paragraph and phase names, and the headings and next step of the current plan. It is stored only in your own iCloud Drive; nothing is sent anywhere else. Outside a git repository, or when the Glint folder does not exist, the hook does nothing.
+The file contains the repository folder name, the date of its first commit, the subjects and times of its three most recent commits, the first line (up to 160 characters) of your last request to Claude in that repository (short replies like "ok" and slash commands are skipped), the first line of Claude's last reply and its closing question if any, the roadmap's intro paragraph and phase names (or the plan's Goal line), and the headings and next step of the current plan. The last request and reply are kept in a local cache (`~/Library/Caches/glint-tracker`) between replies. It is stored only in your own iCloud Drive; nothing is sent anywhere else. Outside a git repository, or when the Glint folder does not exist, the hook does nothing.
