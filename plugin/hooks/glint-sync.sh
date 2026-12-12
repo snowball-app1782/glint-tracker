@@ -70,17 +70,20 @@ else
       grep -qE '^[[:space:]]*[-*] \[[ xX]\] ' "$f" && printf '%s %s\n' "$(stat -f %m "$f")" "$f"
     done | sort -rn | head -1 | cut -d' ' -f2-)
   if [ -n "$plan" ]; then plan="$root/$plan"; else plan=/dev/null; fi
-  # 일이 이미 계획서를 지나갔으면 진행률 근거에서 뺀다(거짓 %·거짓 '다 끝남' 방지): 다 체크된 뒤 커밋이 더 있거나, 덜 체크된 채 커밋이 많이 쌓였다
-  # shortcut: '많이' = 15커밋 고정값, 오판 사례가 나오면 계획서 수정 시각과 커밋 시각 비교로
-  if [ "$plan" != /dev/null ]; then
+  # 다 체크된 뒤 커밋이 더 있으면 일이 계획서를 지나갔다(거짓 '다 끝남' 방지). 로드맵이 있으면 단계 체크가 끝을 정하므로 여기서만
+  if [ "$plan" != /dev/null ] && ! grep -qE '^[[:space:]]*[-*] \[ \] ' "$plan"; then
     pc=$(git -C "$root" log -1 --format=%H -- "$plan")
-    behind=0; [ -n "$pc" ] && behind=$(git -C "$root" rev-list --count "$pc..HEAD")
-    if grep -qE '^[[:space:]]*[-*] \[ \] ' "$plan"; then [ "$behind" -ge 15 ] && plan=/dev/null
-    else [ "$behind" -gt 0 ] && plan=/dev/null; fi
+    [ -n "$pc" ] && [ "$(git -C "$root" rev-list --count "$pc..HEAD")" -gt 0 ] && plan=/dev/null
   fi
   # 로드맵이 없으면 목표 = 계획서의 "**Goal:**" 줄 (superpowers 계획서 양식). 없으면 null
   goal=$(awk "$lib"'fenceline($0) { next } /^\*\*Goal:\*\*/ { sub(/^\*\*Goal:\*\*/, ""); s = clean($0); if (s != "") print q(s); exit }' "$plan")
   head="\"about\":${goal:-null},\"phases\":null,"
+fi
+# 덜 체크된 채 커밋이 많이 쌓인 계획서는 아무도 체크하지 않는 것이다(출시 뒤에도 "Step 1"이 다음 할 일로 남는다): 진행률 근거에서 뺀다
+# shortcut: '많이' = 15커밋 고정값, 오판 사례가 나오면 계획서 수정 시각과 커밋 시각 비교로
+if [ "$plan" != /dev/null ]; then
+  pc=$(git -C "$root" log -1 --format=%H -- "$plan")
+  [ -n "$pc" ] && [ "$(git -C "$root" rev-list --count "$pc..HEAD")" -ge 15 ] && plan=/dev/null
 fi
 
 # 시작일 = 첫 커밋 시각 (뿌리 커밋이 여럿이면 가장 이른 것). 커밋이 없으면 null
@@ -96,8 +99,8 @@ if [ -z "$started" ]; then
   else started=null; fi
 fi
 
-# 계획서를 안 고쳐도 카드가 실제 작업을 따라가게 하는 자동 단서: Claude의 마지막 답변의 결론 줄(첫 줄은 대개 서두다) + 질문으로 끝났으면 그 질문
-# 1줄 = 결론(마지막 질문 앞의 마지막 줄), 2줄 = 질문. 질문은 다음 답변이 덮어쓰므로 남아 있으면 아직 답하지 않은 것이다
+# 계획서를 안 고쳐도 카드가 실제 작업을 따라가게 하는 자동 단서: Claude의 마지막 답변의 결론 줄 + 질문으로 끝났으면 그 질문
+# 1줄 = 결론(첫 글 줄: 실제 답변은 결론부터 쓰고 마지막 줄은 "확인하지 않은 것" 같은 단서다), 2줄 = 질문. 질문은 다음 답변이 덮어쓰므로 남아 있으면 아직 답하지 않은 것이다
 # stdin = Stop hook 입력 JSON. 수동 실행(터미널)이나 답변이 비면 지난 값을 유지한다. 자르기는 cut -c(글자 단위): awk는 바이트라 한글이 깨진다
 mkdir -p "$cdir"
 if [ ! -t 0 ]; then
@@ -112,11 +115,11 @@ if [ ! -t 0 ]; then
   {
     s = $0; sub(/^[[:space:]]*>[[:space:]]*/, "", s); sub(/^[[:space:]]*([-*+]|[0-9]+\.)[[:space:]]+/, "", s)
     gsub(/`/, "", s); gsub(/\]\([^)]*\)/, "", s); gsub(/\[/, "", s); s = clean(s)
-    if (s != "") { prev = last; last = s }
+    if (s != "") { if (first == "") first = s; n++; last = s }
   }
   END {
     if (last == "") exit
-    if (last ~ /[?？]$/) { print prev; print last } else { print last; print "" }
+    if (last ~ /[?？]$/) { print (n > 1 ? first : ""); print last } else { print first; print "" }
   }' | LC_ALL=en_US.UTF-8 cut -c1-160)
   if [ -n "$reply" ]; then printf '%s\n' "$reply" > "$cdir/$id.reply"
   # 새 답변이 왔지만 글 줄이 없으면(코드·표뿐) 지난 질문은 이미 지나갔다: 결론만 남기고 질문을 지운다

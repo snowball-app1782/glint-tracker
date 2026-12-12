@@ -38,7 +38,7 @@ One paragraph saying what this project is.
 
 **Without a roadmap,** progress comes from the most recently modified Markdown file with checkboxes among `PLAN.md`, `.planning/**/*.md` and `docs/**/plans/*.md`, and its `**Goal:**` line (if any) is shown as the project goal.
 
-At the start of every session the plugin reminds Claude to tick a plan's checkboxes as it finishes each step, so progress moves even when the work is tracked with todos or done by subagents.
+At the start of every session the plugin reminds Claude to tick a plan's checkboxes as it finishes each step, so progress moves even when the work is tracked with todos or done by subagents. If the roadmap looks out of date (a phase left unchecked before a checked one, or no change in the last 15 commits), it asks Claude to compare it with the git log and tick the finished phases at the start of the session. A plan that is still unchecked 15 commits after its last change no longer drives the progress ring.
 
 Checkboxes inside code blocks are ignored. Projects without any plan show only the last-worked time.
 

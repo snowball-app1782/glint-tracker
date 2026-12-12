@@ -233,9 +233,28 @@ check "unfinished plan 14 behind" '"progress":{"done":1,"total":2}' "$(run "$r" 
 git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m w14
 check "unfinished plan 15 behind" '"progress":null' "$(run "$r" | grep -o '"progress":null')"
 
-# 답변의 결론 줄: 첫 줄(서두)이 아니라 마지막 줄. 질문으로 끝나면 그 앞 줄이 결론
-printf '%s' '{"last_assistant_message":"코드를 다 읽었습니다.\n\n빌드 5를 올렸고 실기기 확인만 남았습니다."}' > "$tmp/stop4.json"
-check "reply conclusion line" '"lastReply":"빌드 5를 올렸고 실기기 확인만 남았습니다.","waiting":null' "$(run "$(repo concl)" "$tmp/stop4.json" | grep -o '"lastReply":[^,]*,"waiting":[^,]*')"
+# 답변의 결론 줄 = 첫 줄. 실제 답변 16개 모두 첫 줄이 결론, 마지막 줄은 "확인하지 않은 것"·"주의할 점" 같은 단서였다(2026-12-12)
+printf '%s' '{"last_assistant_message":"빌드 5를 올렸고 심사에 제출했습니다.\n\n- 문구는 3개 언어로 넣었습니다.\n\n확인하지 않은 것: 실기기 설치."}' > "$tmp/stop4.json"
+check "reply conclusion line" '"lastReply":"빌드 5를 올렸고 심사에 제출했습니다.","waiting":null' "$(run "$(repo concl)" "$tmp/stop4.json" | grep -o '"lastReply":[^,]*,"waiting":[^,]*')"
+# 질문 한 줄뿐인 답변: 결론은 비우고 질문만
+printf '%s' '{"last_assistant_message":"어느 쪽으로 할까요?"}' > "$tmp/stop5.json"
+check "question-only reply" '"lastReply":null,"waiting":"어느 쪽으로 할까요?"' "$(run "$(repo qonly)" "$tmp/stop5.json" | grep -o '"lastReply":[^,]*,"waiting":[^,]*')"
+# 번호 고르기("1", "2번")와 한도 리셋 뒤 자동으로 들어오는 프롬프트는 맡긴 일이 아니다
+r=$(repo pick)
+arun "$r" '{"prompt":"메뉴 막대 아이콘 바꿔줘"}' > /dev/null
+arun "$r" '{"prompt":"1"}' > /dev/null
+arun "$r" '{"prompt":"2번"}' > /dev/null
+arun "$r" '{"prompt":"Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached; do not repeat work that is already complete."}' > /dev/null
+check "picks and auto prompts skipped" '"lastAsk":"메뉴 막대 아이콘 바꿔줘"' "$(run "$r" | grep -o '"lastAsk":"[^"]*"')"
+# 로드맵 단계에 링크된 계획서도 덜 체크된 채 15커밋 지나면 진행률 근거에서 뺀다("Step 1: project.yml 작성"이 출시 뒤에도 다음 할 일로 남던 문제)
+r=$(repo roadmapoldplan)
+printf -- '- [x] A\n- [ ] B → [p](p.md)\n' > "$r/ROADMAP.md"
+printf -- '## T\n- [ ] Step 1: setup\n' > "$r/p.md"
+git -C "$r" add -A; git -C "$r" -c user.name=t -c user.email=t@t commit -q -m plan
+i=0; while [ $i -lt 14 ]; do git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "w$i"; i=$((i + 1)); done
+check "roadmap plan 14 behind" '"progress":{"done":0,"total":1}' "$(run "$r" | grep -o '"progress":{[^}]*}')"
+git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m w14
+check "roadmap plan 15 behind" '"tasks":null,"progress":null,"section":null,"next":null' "$(run "$r" | grep -o '"tasks":null,"progress":null,"section":null,"next":null')"
 # 짧아도 진짜 요청은 남긴다 (대답 목록에 없는 것)
 r=$(repo shortask)
 arun "$r" '{"prompt":"결제 시트 추가"}' > /dev/null
@@ -264,6 +283,26 @@ r=$(repo hintroot); touch "$r/ROADMAP.md"
 check "hint root roadmap" 'tick:1 offer:0 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
 r=$(repo hintplanning); mkdir -p "$r/.planning"; touch "$r/.planning/ROADMAP.md"
 check "hint planning roadmap" 'tick:1 offer:0 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
+# 낡은 로드맵: 마지막 수정 뒤 15커밋 이상, 또는 체크된 단계 앞에 안 체크된 단계가 있으면 Claude에게 대조해서 체크하라고 알린다
+hstale() { hrun "$1" "$tmp/hc" | grep -c 'looks out of date'; }
+r=$(repo hintfresh)
+printf -- '- [x] A\n- [ ] B\n' > "$r/ROADMAP.md"
+git -C "$r" add -A; git -C "$r" -c user.name=t -c user.email=t@t commit -q -m roadmap
+i=0; while [ $i -lt 14 ]; do git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "w$i"; i=$((i + 1)); done
+check "hint fresh roadmap 14 behind" '0' "$(hstale "$r")"
+git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m w14
+check "hint stale roadmap 15 behind" '1' "$(hstale "$r")"
+printf -- '- [x] A\n- [x] B\n- [ ] C\n' > "$r/ROADMAP.md" # 이번 세션에 고쳤으면(커밋 전) 낡지 않았다
+check "hint roadmap edited" '0' "$(hstale "$r")"
+r=$(repo hintorder)
+printf -- '- [x] A\n- [ ] B\n- [x] Launch\n' > "$r/ROADMAP.md"
+git -C "$r" add -A; git -C "$r" -c user.name=t -c user.email=t@t commit -q -m roadmap
+check "hint unchecked before checked" '1' "$(hstale "$r")"
+r=$(repo hintalldone)
+printf -- '- [x] A\n' > "$r/ROADMAP.md"
+git -C "$r" add -A; git -C "$r" -c user.name=t -c user.email=t@t commit -q -m roadmap
+i=0; while [ $i -lt 15 ]; do git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "w$i"; i=$((i + 1)); done
+check "hint all done roadmap" '0' "$(hstale "$r")"
 check "hint not git" 'exit=0' "$(hrun "$tmp/notgit" "$tmp/hc")"
 check "hint no container" 'exit=0' "$(hrun "$(repo hintnoapp)" "$tmp/missing")"
 
