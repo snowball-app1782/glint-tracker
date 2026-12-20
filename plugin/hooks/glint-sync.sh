@@ -24,6 +24,7 @@ function fenceline(s,  t, n) {
 function clean(s) { gsub(/\*\*/, "", s); sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
 '
 
+stale= # 낡아서 진행률 근거에서 뺀 계획서가 있으면 1
 # 로드맵: 1줄 = "about":..,"phases":[..], 조각, 2줄 = 현재 단계 계획서 링크(없으면 빈 줄). 단계가 0개면 출력 없음
 roadmap=
 for f in "$root/ROADMAP.md" "$root/.planning/ROADMAP.md"; do
@@ -73,7 +74,7 @@ else
   # 다 체크된 뒤 커밋이 더 있으면 일이 계획서를 지나갔다(거짓 '다 끝남' 방지). 로드맵이 있으면 단계 체크가 끝을 정하므로 여기서만
   if [ "$plan" != /dev/null ] && ! grep -qE '^[[:space:]]*[-*] \[ \] ' "$plan"; then
     pc=$(git -C "$root" log -1 --format=%H -- "$plan")
-    [ -n "$pc" ] && [ "$(git -C "$root" rev-list --count "$pc..HEAD")" -gt 0 ] && plan=/dev/null
+    [ -n "$pc" ] && [ "$(git -C "$root" rev-list --count "$pc..HEAD")" -gt 0 ] && plan=/dev/null stale=1
   fi
   # 로드맵이 없으면 목표 = 계획서의 "**Goal:**" 줄 (superpowers 계획서 양식). 없으면 null
   goal=$(awk "$lib"'fenceline($0) { next } /^\*\*Goal:\*\*/ { sub(/^\*\*Goal:\*\*/, ""); s = clean($0); if (s != "") print q(s); exit }' "$plan")
@@ -83,7 +84,7 @@ fi
 # shortcut: '많이' = 15커밋 고정값, 오판 사례가 나오면 계획서 수정 시각과 커밋 시각 비교로
 if [ "$plan" != /dev/null ]; then
   pc=$(git -C "$root" log -1 --format=%H -- "$plan")
-  [ -n "$pc" ] && [ "$(git -C "$root" rev-list --count "$pc..HEAD")" -ge 15 ] && plan=/dev/null
+  [ -n "$pc" ] && [ "$(git -C "$root" rev-list --count "$pc..HEAD")" -ge 15 ] && plan=/dev/null stale=1
 fi
 
 # 시작일 = 첫 커밋 시각 (뿌리 커밋이 여럿이면 가장 이른 것). 커밋이 없으면 null
@@ -103,6 +104,8 @@ fi
 # 1줄 = 결론(첫 글 줄: 실제 답변은 결론부터 쓰고 마지막 줄은 "확인하지 않은 것" 같은 단서다), 2줄 = 질문. 질문은 다음 답변이 덮어쓰므로 남아 있으면 아직 답하지 않은 것이다
 # stdin = Stop hook 입력 JSON. 수동 실행(터미널)이나 답변이 비면 지난 값을 유지한다. 자르기는 cut -c(글자 단위): awk는 바이트라 한글이 깨진다
 mkdir -p "$cdir"
+# glint-roadmap-hint.sh가 이 표시를 보고 로드맵을 다시 제안한다
+if [ -n "$stale" ]; then : > "$cdir/$id.stale"; else rm -f "$cdir/$id.stale"; fi
 if [ ! -t 0 ]; then
   msg=$(plutil -extract last_assistant_message raw -o - -)
   reply=$(printf '%s\n' "$msg" | awk "$lib"'

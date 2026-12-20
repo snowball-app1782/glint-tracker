@@ -27,7 +27,13 @@ if [ -n "$rm" ]; then
 fi
 # 로드맵 제안은 저장소마다 한 번만: 매 세션 묻는 건 사용자에게 관리 부담이다 (로드맵 없이도 카드는 자동 단서로 채워진다)
 mark="${GLINT_CACHE:-$HOME/Library/Caches/glint-tracker}/$(printf %s "$root" | shasum | cut -c1-12).offered"
-[ -e "$mark" ] && exit 0
+if [ -e "$mark" ]; then
+  # 안내가 나갔어도 Claude가 실제로 제안했는지는 알 수 없다. 계획서가 낡아 진행률이 사라졌으면(glint-sync.sh가 표시) 한 번만 더 알린다
+  [ -e "${mark%.offered}.stale" ] || exit 0
+  mark="$mark-again"
+  [ -e "$mark" ] && exit 0
+  echo "[glint-tracker] Glint currently shows no progress percentage for this project: its plan files are out of date (commits have moved on without them). Mention this reason when you make the offer below."
+fi
 mkdir -p "$(dirname "$mark")" 2>/dev/null && : > "$mark"
 cat <<'EOF'
 [glint-tracker] This repository has no ROADMAP.md, so the Glint app can show only plan checkboxes for it, not the project's goal and phases.

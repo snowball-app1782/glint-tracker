@@ -34,7 +34,7 @@ One paragraph saying what this project is.
 - The first unchecked phase is the current one. Its linked plan (path relative to the roadmap) supplies the steps.
 - The ring shows `(finished phases + current plan progress) / phases`. Tap a card to see the intro, the goal, the phases and the current plan's headings.
 - Keep it current: link a plan when you start a phase, check the phase when it is done.
-- No roadmap yet? At the start of a session in such a repository, Claude offers to draft one from your README and plans.
+- No roadmap yet? At the start of a session in such a repository, Claude offers to draft one from your README and plans. It offers once more if your plans go out of date and the progress ring disappears.
 
 **Without a roadmap,** progress comes from the most recently modified Markdown file with checkboxes among `PLAN.md`, `.planning/**/*.md` and `docs/**/plans/*.md`, and its `**Goal:**` line (if any) is shown as the project goal.
 

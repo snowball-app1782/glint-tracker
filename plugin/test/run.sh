@@ -278,6 +278,27 @@ mkdir -p "$tmp/hc"
 r=$(repo hintnone)
 check "hint no roadmap" 'tick:1 offer:1 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
 check "hint offers roadmap once" 'tick:1 offer:0 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)" # 체크 안내는 매번
+# 안내가 나갔어도 Claude가 실제로 제안하지 않을 수 있다: 계획서가 낡아 진행률이 사라지면 한 번만 더 제안한다
+commits() { i=0; while [ $i -lt "$2" ]; do git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "w$i"; i=$((i + 1)); done; }
+hsync() { GLINT_CACHE="$tmp/hcache" GLINT_CONTAINER="$tmp/hc" CLAUDE_PROJECT_DIR="$1" sh "$script" < /dev/null; }
+r=$(repo hintagain)
+printf -- '- [x] a\n- [ ] b\n' > "$r/PLAN.md"
+git -C "$r" add -A; git -C "$r" -c user.name=t -c user.email=t@t commit -q -m plan
+hrun "$r" "$tmp/hc" > /dev/null
+commits "$r" 14; hsync "$r"
+check "hint no reoffer 14 behind" 'tick:1 offer:0 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
+commits "$r" 1; hsync "$r"
+check "hint reoffers when progress is gone" 'tick:1 offer:1 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
+check "hint reoffers only once" 'tick:1 offer:0 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
+# 다시 제안하기 전에 계획서를 갱신해 진행률이 돌아왔으면 조용히 있는다
+r=$(repo hintback)
+printf -- '- [x] a\n- [ ] b\n' > "$r/PLAN.md"
+git -C "$r" add -A; git -C "$r" -c user.name=t -c user.email=t@t commit -q -m plan
+hrun "$r" "$tmp/hc" > /dev/null
+commits "$r" 15; hsync "$r"
+printf -- '- [ ] c\n' >> "$r/PLAN.md"
+git -C "$r" -c user.name=t -c user.email=t@t commit -q -am plan2; hsync "$r"
+check "hint no reoffer after plan update" 'tick:1 offer:0 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
 # 로드맵이 있으면 체크 안내만 나가고 로드맵 제안은 없다
 r=$(repo hintroot); touch "$r/ROADMAP.md"
 check "hint root roadmap" 'tick:1 offer:0 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
