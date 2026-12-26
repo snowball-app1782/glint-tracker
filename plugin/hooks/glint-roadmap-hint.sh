@@ -1,11 +1,12 @@
 #!/bin/sh
-# Claude Code SessionStart hook: Claude에게 계획서 체크박스를 체크하라고 알리고, 로드맵이 없으면 만들자고 제안하라고 알린다 (stdout = 세션 컨텍스트).
-# 보조 기능이라 Claude Code를 절대 방해하지 않는다: 항상 exit 0.
+# Claude Code·Codex SessionStart hook(Antigravity는 glint-agy.sh가 부른다): 모델에게 계획서 체크박스를 체크하라고 알리고, 로드맵이 없으면 만들자고 제안하라고 알린다 (stdout = 세션 컨텍스트).
+# 출력을 [ 나 { 로 시작하지 않는다: Codex가 JSON으로 읽으려다 버린다.
+# 보조 기능이라 코딩 도구를 절대 방해하지 않는다: 항상 exit 0.
 root=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -d "${GLINT_CONTAINER:-$HOME/Library/Mobile Documents/iCloud~app~glint~todo/Documents}" ] || exit 0 # 앱 없으면 쓸모없는 안내
 # 실행 스킬(subagent-driven-development 등)은 진행을 TodoWrite로만 관리해 계획서 체크박스가 0%에 머문다
 cat <<'EOF'
-[glint-tracker] The Glint app reads this project's progress from the checkboxes in its plan files (PLAN.md, .planning/, docs/**/plans/) and ROADMAP.md. Whenever a step or task of such a plan is finished, tick its checkbox (- [ ] → - [x]) in the plan file as part of that same change, even when the work was tracked with todos or done by subagents. When a roadmap phase is finished, tick it in ROADMAP.md.
+glint-tracker: The Glint app reads this project's progress from the checkboxes in its plan files (PLAN.md, .planning/, docs/**/plans/) and ROADMAP.md. Whenever a step or task of such a plan is finished, tick its checkbox (- [ ] → - [x]) in the plan file as part of that same change, even when the work was tracked with todos or done by subagents. When a roadmap phase is finished, tick it in ROADMAP.md.
 EOF
 rm=; for f in "$root/ROADMAP.md" "$root/.planning/ROADMAP.md"; do [ -f "$f" ] && { rm=$f; break; }; done
 if [ -n "$rm" ]; then
@@ -21,7 +22,7 @@ if [ -n "$rm" ]; then
       n=0; [ -n "$pc" ] && n=$(git -C "$root" rev-list --count "$pc..HEAD")
       [ "$n" -ge 15 ] && why="it has not changed in the last $n commits and its current phase is \"$open\""
     fi
-    [ -n "$why" ] && printf '%s\n' "[glint-tracker] ${rm#"$root"/} looks out of date: $why. Early in this session, before starting the user's task, compare its phases with the recent git log and tick (- [ ] → - [x]) the phases that are clearly finished. If it is unclear whether a phase is finished, ask the user in one line instead of guessing."
+    [ -n "$why" ] && printf '%s\n' "glint-tracker: ${rm#"$root"/} looks out of date: $why. Early in this session, before starting the user's task, compare its phases with the recent git log and tick (- [ ] → - [x]) the phases that are clearly finished. If it is unclear whether a phase is finished, ask the user in one line instead of guessing."
   fi
   exit 0
 fi
@@ -32,11 +33,11 @@ if [ -e "$mark" ]; then
   [ -e "${mark%.offered}.stale" ] || exit 0
   mark="$mark-again"
   [ -e "$mark" ] && exit 0
-  echo "[glint-tracker] Glint currently shows no progress percentage for this project: its plan files are out of date (commits have moved on without them). Mention this reason when you make the offer below."
+  echo "glint-tracker: Glint currently shows no progress percentage for this project: its plan files are out of date (commits have moved on without them). Mention this reason when you make the offer below."
 fi
 mkdir -p "$(dirname "$mark")" 2>/dev/null && : > "$mark"
 cat <<'EOF'
-[glint-tracker] This repository has no ROADMAP.md, so the Glint app can show only plan checkboxes for it, not the project's goal and phases.
+glint-tracker: This repository has no ROADMAP.md, so the Glint app can show only plan checkboxes for it, not the project's goal and phases.
 At a natural moment early in this session (not in the middle of the user's task), offer once to draft one. If the user agrees, read the README and existing plans (PLAN.md, .planning/, docs/**/plans/), then write ROADMAP.md at the repository root in this format, in the user's language:
 
 # <Project name>

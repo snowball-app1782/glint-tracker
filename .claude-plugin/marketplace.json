@@ -2,6 +2,6 @@
   "name": "glint",
   "owner": { "name": "Glint" },
   "plugins": [
-    { "name": "glint-tracker", "source": "./plugin", "description": "Plan progress of your Claude Code projects, on your iPhone." }
+    { "name": "glint-tracker", "source": "./plugin", "description": "Plan progress of your Claude Code, Codex and Antigravity projects, on your iPhone." }
   ]
 }

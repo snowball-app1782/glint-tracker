@@ -1,0 +1,7 @@
+{
+  "glint-tracker": {
+    "SessionStart": [{ "type": "command", "command": "sh ./hooks/glint-agy.sh start", "timeout": 5 }],
+    "PreInvocation": [{ "type": "command", "command": "sh ./hooks/glint-agy.sh ask", "timeout": 5 }],
+    "Stop": [{ "type": "command", "command": "sh ./hooks/glint-agy.sh stop", "timeout": 10 }]
+  }
+}

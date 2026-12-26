@@ -1,6 +1,6 @@
 #!/bin/sh
-# Claude Code Stop hook: 이 프로젝트의 진행 상황을 Glint 앱 iCloud 컨테이너에 기록한다.
-# 보조 기능이라 Claude Code를 절대 방해하지 않는다: 출력 없음, 항상 exit 0.
+# Claude Code·Codex Stop hook(Antigravity는 glint-agy.sh가 부른다): 이 프로젝트의 진행 상황을 Glint 앱 iCloud 컨테이너에 기록한다.
+# 보조 기능이라 코딩 도구를 절대 방해하지 않는다: 출력 없음, 항상 exit 0.
 exec >/dev/null 2>&1
 root=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel) || exit 0
 container="${GLINT_CONTAINER:-$HOME/Library/Mobile Documents/iCloud~app~glint~todo/Documents}"
@@ -107,8 +107,12 @@ mkdir -p "$cdir"
 # glint-roadmap-hint.sh가 이 표시를 보고 로드맵을 다시 제안한다
 if [ -n "$stale" ]; then : > "$cdir/$id.stale"; else rm -f "$cdir/$id.stale"; fi
 if [ ! -t 0 ]; then
-  msg=$(plutil -extract last_assistant_message raw -o - -)
-  reply=$(printf '%s\n' "$msg" | awk "$lib"'
+  in=$(cat)
+  msg=${GLINT_REPLY-$(printf %s "$in" | plutil -extract last_assistant_message raw -o - -)}
+  # 카드의 답변 앞에 붙일 도구 이름. turn_id는 Codex의 입력에만 있다
+  agent=${GLINT_AGENT:-Claude}
+  printf %s "$in" | plutil -extract turn_id raw -o - - && agent=Codex
+  reply=$(printf '%s\n' "$msg" | AGENT="$agent" awk "$lib"'
   fenceline($0) { next }
   index($0, "★") { box = 1; next } # 설명 상자(★ 제목 줄 ~ 테두리 줄)는 본문이 아니다
   box && index($0, "─") { box = 0; next }
@@ -123,10 +127,11 @@ if [ ! -t 0 ]; then
   END {
     if (last == "") exit
     if (last ~ /[?？]$/) { print (n > 1 ? first : ""); print last } else { print first; print "" }
+    print ENVIRON["AGENT"] # 3줄 = 답한 도구
   }' | LC_ALL=en_US.UTF-8 cut -c1-160)
   if [ -n "$reply" ]; then printf '%s\n' "$reply" > "$cdir/$id.reply"
   # 새 답변이 왔지만 글 줄이 없으면(코드·표뿐) 지난 질문은 이미 지나갔다: 결론만 남기고 질문을 지운다
-  elif [ -n "$msg" ] && [ -f "$cdir/$id.reply" ]; then printf '%s\n\n' "$(sed -n 1p "$cdir/$id.reply")" > "$cdir/$id.reply"; fi
+  elif [ -n "$msg" ] && [ -f "$cdir/$id.reply" ]; then printf '%s\n\n%s\n' "$(sed -n 1p "$cdir/$id.reply")" "$(sed -n 3p "$cdir/$id.reply")" > "$cdir/$id.reply"; fi
 fi
 
 # 최근 커밋 3개: "시각<TAB>제목" 줄들
@@ -144,8 +149,8 @@ done | sort -rn | head -1 | cut -d' ' -f2-)
 [ -n "$f" ] || f=$(printf '%s\n' "$changes" | sed -n 1p | cut -c4-) # 지운 파일뿐이면 첫 줄
 dirtyf=$(printf '%s' "${f##*/}" | LC_ALL=en_US.UTF-8 cut -c1-80)
 
-tmp="$out/.$id.tmp"
-ASK="$(sed -n 1p "$cdir/$id.ask")" ASKED="$(sed -n 2p "$cdir/$id.ask")" DIRTYN="$dirtyn" DIRTYF="$dirtyf" REPLY="$(sed -n 1p "$cdir/$id.reply")" WAITING="$(sed -n 2p "$cdir/$id.reply")" COMMITS="$commits" \
+tmp="$out/.$id.$$.tmp" # 다른 앱이 남긴 임시 파일은 덮어쓸 수 없어 매번 새 이름
+ASK="$(sed -n 1p "$cdir/$id.ask")" ASKED="$(sed -n 2p "$cdir/$id.ask")" DIRTYN="$dirtyn" DIRTYF="$dirtyf" REPLY="$(sed -n 1p "$cdir/$id.reply")" WAITING="$(sed -n 2p "$cdir/$id.reply")" AGENT="$(sed -n 3p "$cdir/$id.reply")" COMMITS="$commits" \
 ID="$id" NAME="$(basename "$root")" NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)" HEAD="$head" STARTED="$started" awk "$lib"'
 function qn(s) { return s == "" ? "null" : q(s) }
 fenceline($0) { next } # 코드 블록 안의 예시 체크박스·제목은 세지 않는다
@@ -173,6 +178,7 @@ END {
   printf "\"updatedAt\":%s,", q(ENVIRON["NOW"])
   printf "\"lastAsk\":%s,\"askedAt\":%s,", qn(ENVIRON["ASK"]), (ENVIRON["ASKED"] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:]+Z$/ ? q(ENVIRON["ASKED"]) : "null")
   printf "\"lastReply\":%s,\"waiting\":%s,", qn(ENVIRON["REPLY"]), qn(ENVIRON["WAITING"])
+  printf "\"agent\":%s,", qn(ENVIRON["AGENT"])
   if (ENVIRON["DIRTYN"] + 0 > 0 && ENVIRON["DIRTYF"] != "") printf "\"dirty\":{\"count\":%d,\"file\":%s},", ENVIRON["DIRTYN"], q(ENVIRON["DIRTYF"])
   else printf "\"dirty\":null,"
   n = split(ENVIRON["COMMITS"], cl, "\n")
@@ -182,5 +188,10 @@ END {
     for (i = 1; i <= n; i++) { t = index(cl[i], "\t"); printf "%s{\"at\":%s,\"subject\":%s}", (i > 1 ? "," : ""), q(substr(cl[i], 1, t - 1)), q(substr(cl[i], t + 1)) }
     printf "]}\n"
   }
-}' "$plan" > "$tmp" && mv -f "$tmp" "$out/$id.json" # 한 번에 교체: 반쯤 쓴 파일이 동기화되지 않게
+}' "$plan" > "$tmp" || { rm -f "$tmp"; exit 0; }
+# 한 번에 교체: 반쯤 쓴 파일이 동기화되지 않게
+# macOS는 다른 터미널 앱(iTerm, Herdr 등)이 만든 파일의 교체를 막는다: 막히면 옆 파일에 쓰고, 앱이 같은 id 중 최신만 보여 준다
+# shortcut: 터미널 앱 5개까지, 더 쓰는 사람이 나오면 늘린다
+for n in '' -2 -3 -4 -5; do mv -f "$tmp" "$out/$id$n.json" && exit 0; done
+rm -f "$tmp"
 exit 0

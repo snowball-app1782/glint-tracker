@@ -1,6 +1,6 @@
 #!/bin/sh
-# Claude Code UserPromptSubmit hook: 사용자가 마지막으로 맡긴 일을 로컬 캐시에 남긴다. glint-sync.sh가 다음 기록 때 카드에 싣는다.
-# 이 hook의 stdout은 Claude의 컨텍스트가 되므로 아무것도 출력하지 않는다. 항상 exit 0.
+# Claude Code·Codex UserPromptSubmit hook(Antigravity는 glint-agy.sh가 부른다): 사용자가 마지막으로 맡긴 일을 로컬 캐시에 남긴다. glint-sync.sh가 다음 기록 때 카드에 싣는다.
+# 이 hook의 stdout은 모델의 컨텍스트가 되므로 아무것도 출력하지 않는다. 항상 exit 0.
 exec >/dev/null 2>&1
 root=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel) || exit 0
 [ -d "${GLINT_CONTAINER:-$HOME/Library/Mobile Documents/iCloud~app~glint~todo/Documents}" ] || exit 0

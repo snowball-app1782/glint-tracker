@@ -17,8 +17,8 @@ run() { # $1 = 작업 디렉터리, $2 = Stop hook 입력 JSON 파일(없으면 
   [ -n "$f" ] || { echo "NO-FILE"; return; }
   # plutil은 null을 거부해서(plist에 null이 없다) 못 쓴다. 테스트 전용이라 python3로 검사
   python3 -I -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$f" 2>/dev/null || echo "INVALID-JSON"
-  # dirty(커밋 안 한 변경)는 테스트 저장소마다 달라 빼고, 전용 케이스에서 파일을 직접 본다
-  sed -E 's/"id":"[0-9a-f]{12}"/"id":ID/; s/"(updatedAt|askedAt)":"[0-9T:Z-]{20}"/"\1":T/g; s/"dirty":(null|\{[^}]*\}),//' "$f"
+  # dirty(커밋 안 한 변경)와 agent(답한 도구)는 빼고, 전용 케이스에서 파일을 직접 본다
+  sed -E 's/"id":"[0-9a-f]{12}"/"id":ID/; s/"(updatedAt|askedAt)":"[0-9T:Z-]{20}"/"\1":T/g; s/"dirty":(null|\{[^}]*\}),//; s/"agent":(null|"[^"]*"),//' "$f"
 }
 check() { # $1 = 이름, $2 = 기대값, $3 = 실제값
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want: $2"; echo "  got:  $3"; fail=1; fi
@@ -261,6 +261,17 @@ arun "$r" '{"prompt":"결제 시트 추가"}' > /dev/null
 arun "$r" '{"prompt":"좋아, 진행해!"}' > /dev/null
 check "short real ask kept" '"lastAsk":"결제 시트 추가"' "$(run "$r" | grep -o '"lastAsk":"[^"]*"')"
 
+# 다른 터미널 앱이 만든 카드는 macOS가 교체를 막는다(EPERM, uchg로 흉내): 옆 파일에 쓰고 다음부터 그 파일을 갱신한다
+r=$(repo denied)
+run "$r" > /dev/null
+card=$(ls "$tmp/c/Documents/Projects/"*.json)
+chflags uchg "$card"
+hrepeat() { GLINT_CACHE="$tmp/cache" GLINT_CONTAINER="$tmp/c/Documents" CLAUDE_PROJECT_DIR="$r" sh "$script" < /dev/null; }
+hrepeat; printf -- '- [ ] x\n' > "$r/PLAN.md"; hrepeat
+check "denied card falls back" '"next":"x"' "$(grep -o '"next":"x"' "${card%.json}-2.json")"
+check "denied card leaves no extra files" '2' "$(ls -A "$tmp/c/Documents/Projects" | wc -l | tr -d ' ')"
+chflags nouchg "$card"
+
 mkdir -p "$tmp/notgit"
 check "not git" 'NO-FILE' "$(run "$tmp/notgit")"
 check "ask not git" 'exit=0' "$(arun "$tmp/notgit" '{"prompt":"아무 프로젝트 밖의 긴 요청입니다"}')"
@@ -276,6 +287,7 @@ hrun() { GLINT_CACHE="$tmp/hcache" GLINT_CONTAINER="$2" CLAUDE_PROJECT_DIR="$1" 
 hsum() { awk '/tick its checkbox/{t++} /no ROADMAP.md/{o++} /^exit=/{e=$0} END{print "tick:" t+0 " offer:" o+0 " " e}'; }
 mkdir -p "$tmp/hc"
 r=$(repo hintnone)
+check "hint is not json-like for codex" 'g' "$(hrun "$(repo hintcodex)" "$tmp/hc" | cut -c1 | head -1)"
 check "hint no roadmap" 'tick:1 offer:1 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)"
 check "hint offers roadmap once" 'tick:1 offer:0 exit=0' "$(hrun "$r" "$tmp/hc" | hsum)" # 체크 안내는 매번
 # 안내가 나갔어도 Claude가 실제로 제안하지 않을 수 있다: 계획서가 낡아 진행률이 사라지면 한 번만 더 제안한다
@@ -326,5 +338,48 @@ i=0; while [ $i -lt 15 ]; do git -C "$r" -c user.name=t -c user.email=t@t commit
 check "hint all done roadmap" '0' "$(hstale "$r")"
 check "hint not git" 'exit=0' "$(hrun "$tmp/notgit" "$tmp/hc")"
 check "hint no container" 'exit=0' "$(hrun "$(repo hintnoapp)" "$tmp/missing")"
+
+# 도구별 이름: Codex 입력에는 turn_id가 있다. 글 줄 없는 답변은 결론과 함께 그 도구 이름도 지킨다
+card() { grep -o '"lastReply":.*"agent":[^,]*' "$tmp/c/Documents/Projects/"*.json; }
+r=$(repo agents)
+run "$r" "$tmp/stop2.json" > /dev/null
+check "agent claude" '"lastReply":"끝났습니다.","waiting":null,"agent":"Claude"' "$(card)"
+printf '%s' '{"turn_id":"t","transcript_path":null,"last_assistant_message":"Fixed it."}' > "$tmp/codex.json"
+run "$r" "$tmp/codex.json" > /dev/null
+check "agent codex" '"lastReply":"Fixed it.","waiting":null,"agent":"Codex"' "$(card)"
+run "$r" "$tmp/stopcode.json" > /dev/null
+check "agent kept with reply" '"lastReply":"Fixed it.","waiting":null,"agent":"Codex"' "$(card)"
+
+# Antigravity 어댑터: 요청은 턴의 첫 호출에서, 답변은 대화 기록에서. 출력은 언제나 JSON 하나
+agy="$here/../hooks/glint-agy.sh"
+grun() { # $1 = start|ask|stop, $2 = 저장소, $3 = conversationId, $4 = invocationNum
+  printf '{"conversationId":"%s","rootConversationId":"root","cwd":"%s","invocationNum":%s,"lastUserInput":"\\"agy\\"로 고쳐줘\\n둘째 줄","transcriptPath":"%s","error":""}' "$3" "$2" "$4" "$tmp/agy.jsonl" |
+    env -u CLAUDECODE ${5:+"$5"} GLINT_CACHE="$tmp/cache" GLINT_CONTAINER="$tmp/c/Documents" sh "$agy" "$1"
+}
+cat > "$tmp/agy.jsonl" <<'EOF'
+{"type":"USER_INPUT","content":"old"}
+{"type":"PLANNER_RESPONSE","content":"Old answer."}
+{"type":"USER_INPUT","content":"new"}
+{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"echo \"content\": x"}}]}
+{"type":"GENERIC","content":"tool output"}
+{"type":"PLANNER_RESPONSE","content":"**고쳤습니다.**\n이어서 할까요?"}
+EOF
+r=$(repo agy)
+rm -f "$tmp/c/Documents/Projects/"*
+check "agy ask output" '{}' "$(grun ask "$r" root 0)"
+grun stop "$r" root 0 > "$tmp/agyout"
+check "agy stop output" '{}' "$(cat "$tmp/agyout")"
+check "agy card" '"lastReply":"고쳤습니다.","waiting":"이어서 할까요?","agent":"Antigravity"' "$(card)"
+check "agy ask" '"lastAsk":"\"agy\"로 고쳐줘"' "$(grep -o '"lastAsk":.*,"askedAt"' "$tmp/c/Documents/Projects/"*.json | sed 's/,"askedAt"//')"
+# 답변 없이 끝난 턴(취소 등)에 지난 턴의 답변을 새 답변으로 쓰지 않는다
+printf '%s\n' '{"type":"PLANNER_RESPONSE","content":"Old answer."}' '{"type":"USER_INPUT","content":"new"}' > "$tmp/agy.jsonl"
+grun stop "$r" root 0 > /dev/null
+check "agy canceled turn" '"lastReply":"고쳤습니다.","waiting":"이어서 할까요?","agent":"Antigravity"' "$(card)"
+skipped() { rm -f "$tmp/cache/"*.ask "$tmp/c/Documents/Projects/"*; "$@"; ls "$tmp/cache/"*.ask "$tmp/c/Documents/Projects/"* 2>/dev/null; }
+check "agy later calls skipped" '{}' "$(skipped grun ask "$r" root 1)"
+check "agy subagent skipped" '{}' "$(skipped grun stop "$r" child 0)"
+check "agy run by claude skipped" '{}' "$(skipped grun stop "$r" root 0 CLAUDECODE=1)"
+check "agy not git" '{}' "$(skipped grun stop "$tmp/notgit" root 0)"
+check "agy hint is valid json" 'ok' "$(grun start "$r" root 0 | python3 -I -c 'import json, sys; m = json.load(sys.stdin)["injectSteps"][0]["systemMessage"]["systemMessage"]; print("ok" if "tick its checkbox" in m and "\n# <Project name>\n" in m else m)')"
 
 exit $fail
